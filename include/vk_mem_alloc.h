@@ -3098,7 +3098,7 @@ VMA_CALL_PRE void VMA_CALL_POST vmaFreeStatsString(
     #endif
 #endif
 
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
     #include <intrin.h> // For functions like __popcnt, _BitScanForward etc.
 #endif
 #if VMA_CPP20
@@ -3899,7 +3899,7 @@ inline uint32_t VmaCountBitsSet(uint32_t v)
 
 inline uint8_t VmaBitScanLSB(uint64_t mask)
 {
-#if defined(_MSC_VER) && defined(_WIN64)
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_WIN64)
     unsigned long pos;
     if (_BitScanForward64(&pos, mask))
         return static_cast<uint8_t>(pos);
@@ -3925,7 +3925,7 @@ inline uint8_t VmaBitScanLSB(uint64_t mask)
 
 inline uint8_t VmaBitScanLSB(uint32_t mask)
 {
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
     unsigned long pos;
     if (_BitScanForward(&pos, mask))
         return static_cast<uint8_t>(pos);
@@ -3951,7 +3951,7 @@ inline uint8_t VmaBitScanLSB(uint32_t mask)
 
 inline uint8_t VmaBitScanMSB(uint64_t mask)
 {
-#if defined(_MSC_VER) && defined(_WIN64)
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_WIN64)
     unsigned long pos;
     if (_BitScanReverse64(&pos, mask))
         return static_cast<uint8_t>(pos);
@@ -3976,7 +3976,7 @@ inline uint8_t VmaBitScanMSB(uint64_t mask)
 
 inline uint8_t VmaBitScanMSB(uint32_t mask)
 {
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
     unsigned long pos;
     if (_BitScanReverse(&pos, mask))
         return static_cast<uint8_t>(pos);
