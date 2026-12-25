@@ -10341,7 +10341,7 @@ private:
     uint32_t m_BlockVectorCount;
     VmaBlockVector* m_PoolBlockVector;
     VmaBlockVector** m_pBlockVectors;
-    size_t m_ImmovableBlockCount = 0;
+    size_t* m_pImmovableBlockCounts = VMA_NULL;
     VmaDefragmentationStats m_GlobalStats = { 0 };
     VmaDefragmentationStats m_PassStats = { 0 };
     void* m_AlgorithmState = VMA_NULL;
@@ -10353,9 +10353,9 @@ private:
     bool AllocInOtherBlock(size_t start, size_t end, MoveAllocationData& data, VmaBlockVector& vector);
 
     bool ComputeDefragmentation(VmaBlockVector& vector, size_t index);
-    bool ComputeDefragmentation_Fast(VmaBlockVector& vector);
+    bool ComputeDefragmentation_Fast(VmaBlockVector& vector, size_t index);
     bool ComputeDefragmentation_Balanced(VmaBlockVector& vector, size_t index, bool update);
-    bool ComputeDefragmentation_Full(VmaBlockVector& vector);
+    bool ComputeDefragmentation_Full(VmaBlockVector& vector, size_t index);
     bool ComputeDefragmentation_Extensive(VmaBlockVector& vector, size_t index);
 
     static void UpdateVectorStatistics(VmaBlockVector& vector, StateBalanced& state);
@@ -12383,6 +12383,9 @@ VmaDefragmentationContext_T::VmaDefragmentationContext_T(
         }
     }
 
+    m_pImmovableBlockCounts = VmaAllocateArray<size_t>(hAllocator->GetAllocationCallbacks(), m_BlockVectorCount);
+    memset(m_pImmovableBlockCounts, 0, sizeof(size_t) * m_BlockVectorCount);
+
     switch (m_Algorithm)
     {
     case 0: // Default algorithm
@@ -12422,6 +12425,8 @@ VmaDefragmentationContext_T::~VmaDefragmentationContext_T()
             }
         }
     }
+
+    VmaFree(m_MoveAllocator.m_pCallbacks, m_pImmovableBlockCounts);
 
     if (m_AlgorithmState)
     {
@@ -12649,11 +12654,12 @@ VkResult VmaDefragmentationContext_T::DefragmentPassEnd(VmaDefragmentationPassMo
                             VmaBlockVector* vector = m_pBlockVectors[block.data];
                             VmaMutexLockWrite lock(vector->GetMutex(), vector->GetAllocator()->m_UseMutex);
 
-                            for (size_t i = 0, count = vector->GetBlockCount() - m_ImmovableBlockCount; i < count; ++i)
+                            size_t& immovableBlockCount = m_pImmovableBlockCounts[block.data];
+                            for (size_t i = 0, count = vector->GetBlockCount() - immovableBlockCount; i < count; ++i)
                             {
                                 if (vector->GetBlock(i) == block.block)
                                 {
-                                    std::swap(vector->m_Blocks[i], vector->m_Blocks[vector->GetBlockCount() - ++m_ImmovableBlockCount]);
+                                    std::swap(vector->m_Blocks[i], vector->m_Blocks[vector->GetBlockCount() - ++immovableBlockCount]);
                                     if (state.firstFreeBlock != SIZE_MAX)
                                     {
                                         if (i + 1 < state.firstFreeBlock)
@@ -12682,11 +12688,12 @@ VkResult VmaDefragmentationContext_T::DefragmentPassEnd(VmaDefragmentationPassMo
                 VmaBlockVector* vector = m_pBlockVectors[block.data];
                 VmaMutexLockWrite lock(vector->GetMutex(), vector->GetAllocator()->m_UseMutex);
 
-                for (size_t i = m_ImmovableBlockCount; i < vector->GetBlockCount(); ++i)
+                size_t& immovableBlockCount = m_pImmovableBlockCounts[block.data];
+                for (size_t i = immovableBlockCount; i < vector->GetBlockCount(); ++i)
                 {
                     if (vector->GetBlock(i) == block.block)
                     {
-                        std::swap(vector->m_Blocks[i], vector->m_Blocks[m_ImmovableBlockCount++]);
+                        std::swap(vector->m_Blocks[i], vector->m_Blocks[immovableBlockCount++]);
                         break;
                     }
                 }
@@ -12708,11 +12715,11 @@ bool VmaDefragmentationContext_T::ComputeDefragmentation(VmaBlockVector& vector,
     switch (m_Algorithm)
     {
     case VMA_DEFRAGMENTATION_FLAG_ALGORITHM_FAST_BIT:
-        return ComputeDefragmentation_Fast(vector);
+        return ComputeDefragmentation_Fast(vector, index);
     case VMA_DEFRAGMENTATION_FLAG_ALGORITHM_BALANCED_BIT:
         return ComputeDefragmentation_Balanced(vector, index, true);
     case VMA_DEFRAGMENTATION_FLAG_ALGORITHM_FULL_BIT:
-        return ComputeDefragmentation_Full(vector);
+        return ComputeDefragmentation_Full(vector, index);
     case VMA_DEFRAGMENTATION_FLAG_ALGORITHM_EXTENSIVE_BIT:
         return ComputeDefragmentation_Extensive(vector, index);
     default:
@@ -12854,12 +12861,12 @@ bool VmaDefragmentationContext_T::AllocInOtherBlock(size_t start, size_t end, Mo
     return false;
 }
 
-bool VmaDefragmentationContext_T::ComputeDefragmentation_Fast(VmaBlockVector& vector)
+bool VmaDefragmentationContext_T::ComputeDefragmentation_Fast(VmaBlockVector& vector, size_t index)
 {
     // Move only between blocks
 
     // Go through allocations in last blocks and try to fit them inside first ones
-    for (size_t i = vector.GetBlockCount() - 1; i > m_ImmovableBlockCount; --i)
+    for (size_t i = vector.GetBlockCount() - 1; i > m_pImmovableBlockCounts[index]; --i)
     {
         VmaBlockMetadata* metadata = vector.GetBlock(i)->m_pMetadata;
 
@@ -12904,7 +12911,7 @@ bool VmaDefragmentationContext_T::ComputeDefragmentation_Balanced(VmaBlockVector
 
     const size_t startMoveCount = m_Moves.size();
     VkDeviceSize minimalFreeRegion = vectorState.avgFreeSize / 2;
-    for (size_t i = vector.GetBlockCount() - 1; i > m_ImmovableBlockCount; --i)
+    for (size_t i = vector.GetBlockCount() - 1; i > m_pImmovableBlockCounts[index]; --i)
     {
         VmaDeviceMemoryBlock* block = vector.GetBlock(i);
         VmaBlockMetadata* metadata = block->m_pMetadata;
@@ -12987,12 +12994,12 @@ bool VmaDefragmentationContext_T::ComputeDefragmentation_Balanced(VmaBlockVector
     return false;
 }
 
-bool VmaDefragmentationContext_T::ComputeDefragmentation_Full(VmaBlockVector& vector)
+bool VmaDefragmentationContext_T::ComputeDefragmentation_Full(VmaBlockVector& vector, size_t index)
 {
     // Go over every allocation and try to fit it in previous blocks at lowest offsets,
     // if not possible: realloc within single block to minimize offset (exclude offset == 0)
 
-    for (size_t i = vector.GetBlockCount() - 1; i > m_ImmovableBlockCount; --i)
+    for (size_t i = vector.GetBlockCount() - 1; i > m_pImmovableBlockCounts[index]; --i)
     {
         VmaDeviceMemoryBlock* block = vector.GetBlock(i);
         VmaBlockMetadata* metadata = block->m_pMetadata;
@@ -13064,7 +13071,7 @@ bool VmaDefragmentationContext_T::ComputeDefragmentation_Extensive(VmaBlockVecto
 
     // Fallback to previous algorithm since without granularity conflicts it can achieve max packing
     if (vector.m_BufferImageGranularity == 1)
-        return ComputeDefragmentation_Full(vector);
+        return ComputeDefragmentation_Full(vector, index);
 
     VMA_ASSERT(m_AlgorithmState != VMA_NULL);
 
@@ -13090,7 +13097,7 @@ bool VmaDefragmentationContext_T::ComputeDefragmentation_Extensive(VmaBlockVecto
         if (vectorState.firstFreeBlock == 0)
         {
             vectorState.operation = StateExtensive::Operation::Cleanup;
-            return ComputeDefragmentation_Fast(vector);
+            return ComputeDefragmentation_Fast(vector, index);
         }
 
         // No free blocks, have to clear last one
@@ -13140,7 +13147,7 @@ bool VmaDefragmentationContext_T::ComputeDefragmentation_Extensive(VmaBlockVecto
             if (prevMoveCount == m_Moves.size())
             {
                 // No possible reallocs within blocks, try to move them around fast
-                return ComputeDefragmentation_Fast(vector);
+                return ComputeDefragmentation_Fast(vector, index);
             }
         }
         else
