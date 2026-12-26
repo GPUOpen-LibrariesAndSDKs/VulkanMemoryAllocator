@@ -19539,18 +19539,9 @@ if(memPropFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
     result = vmaCopyMemoryToAllocation(allocator, myData, alloc, 0, myDataSize);
     // Check result...
 
-    VkBufferMemoryBarrier bufMemBarrier = { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
-    bufMemBarrier.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-    bufMemBarrier.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT;
-    bufMemBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    bufMemBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    bufMemBarrier.buffer = buf;
-    bufMemBarrier.offset = 0;
-    bufMemBarrier.size = VK_WHOLE_SIZE;
-
-    // It's important to insert a buffer memory barrier here to ensure writing to the buffer has finished.
-    vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
-        0, 0, nullptr, 1, &bufMemBarrier, 0, nullptr);
+    // Finish any earlier conflicting accesses before overwriting the range.
+    // Submit the consuming work after the copy succeeds. Queue submission
+    // makes the host writes visible without an extra buffer barrier here.
 }
 else
 {
